@@ -234,8 +234,11 @@ public sealed class UnifiedHandler
 
         // 构建 ChatMessage 历史
         var history = new List<ChatMessage>();
-        if (!string.IsNullOrEmpty(request.SystemPrompt))
-            history.Add(new ChatMessage(ChatRole.System, request.SystemPrompt));
+        
+        // system 字段：兼容字符串和 [{type:"text", text:"..."}] 两种格式
+        var systemText = ExtractSystemText(request.SystemPrompt);
+        if (!string.IsNullOrEmpty(systemText))
+            history.Add(new ChatMessage(ChatRole.System, systemText));
 
         foreach (var msg in request.Messages)
         {
@@ -542,5 +545,26 @@ public sealed class UnifiedHandler
         {
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// 从 Anthropic system 字段提取文本。
+    /// 兼容两种格式：
+    ///   - 字符串: "system": "you are a helpful assistant"
+    ///   - 数组:   "system": [{"type":"text","text":"you are..."}]
+    /// </summary>
+    private static string? ExtractSystemText(JsonElement? element)
+    {
+        if (element == null) return null;
+
+        return element.Value.ValueKind switch
+        {
+            JsonValueKind.String => element.Value.GetString(),
+            JsonValueKind.Array => string.Join("\n",
+                element.Value.EnumerateArray()
+                    .Where(e => e.TryGetProperty("type", out var t) && t.GetString() == "text")
+                    .Select(e => e.TryGetProperty("text", out var txt) ? txt.GetString() ?? "" : "")),
+            _ => null
+        };
     }
 }

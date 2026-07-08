@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace LlmApiServer.Models;
@@ -16,8 +17,14 @@ public class AnthropicMessagesRequest
     [JsonPropertyName("stream")]
     public bool Stream { get; set; } = false;
 
+    /// <summary>
+    /// Anthropic API 支持两种 system 格式：
+    ///   - 字符串（旧版）: "system": "you are a helpful assistant"
+    ///   - 内容块数组（新版）: "system": [{"type":"text","text":"you are..."}]
+    /// Claude Code 使用数组格式，所以用 JsonElement 兼容两者。
+    /// </summary>
     [JsonPropertyName("system")]
-    public string? SystemPrompt { get; set; }
+    public JsonElement? SystemPrompt { get; set; }
 
     [JsonPropertyName("temperature")]
     public double? Temperature { get; set; }
