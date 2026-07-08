@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
 
 namespace LlmApiServer;
 
@@ -10,16 +11,12 @@ namespace LlmApiServer;
 public class DefaultReplyGenerator : ICustomReplyGenerator
 {
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly AiServerOptions _options;
 
-    // CDUT AI 服务器配置（可通过 appsettings.json 覆盖）
-    private const string DefaultBaseUrl = "https://ai.cdut.edu.cn";
-    private const string DefaultClientCode = "jwdwvlht";
-    private const string DefaultCorpId = "483";
-    private const string DefaultProjectId = "136000716";
-
-    public DefaultReplyGenerator(IHttpClientFactory httpClientFactory)
+    public DefaultReplyGenerator(IHttpClientFactory httpClientFactory, IOptions<AiServerOptions> options)
     {
         _httpClientFactory = httpClientFactory;
+        _options = options.Value;
     }
 
     public async IAsyncEnumerable<string> GenerateReplyStreamAsync(
@@ -107,10 +104,10 @@ public class DefaultReplyGenerator : ICustomReplyGenerator
 
         var cdut = new CdutAiClient(
             _httpClientFactory.CreateClient(),
-            DefaultBaseUrl,
-            DefaultClientCode,
-            DefaultCorpId,
-            DefaultProjectId,
+            _options.BaseUrl,
+            _options.ClientCode,
+            _options.CorpId,
+            _options.ProjectId,
             apiToken);
 
         // 上传文件 + 创建会话（抽到辅助方法，避开 try-catch 里 yield 的限制）
