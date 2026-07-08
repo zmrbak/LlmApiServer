@@ -43,35 +43,50 @@ app.MapAnthropicEndpoints();
 // → Models (OpenAI + Anthropic 共用同一路由，根据请求头区分)
 app.MapGet("/v1/models", (HttpContext context) =>
 {
-    // Anthropic 客户端会带 anthropic-version 头
-    if (context.Request.Headers.ContainsKey("anthropic-version"))
+    bool isAnthropic = context.Request.Headers.ContainsKey("anthropic-version");
+
+    // 关键：用 CherryStudio 能识别的模型 ID
+    // 或 "claude-3-sonnet", "gemini-1.5-pro" 等
+    string modelId = "gpt-4o";
+
+    if (isAnthropic)
     {
         return Results.Json(new
         {
             data = new[]
             {
-                // 客户端靠模型 ID 前缀判断能力（claude-3-* = 支持图片）
-                new { id = aiServerConfig.ModelName, type = "model", display_name = "CDUT AI", created_at = "2025-01-01T00:00:00Z" },
-                new { id = "claude-3-5-sonnet-20241022", type = "model", display_name = "CDUT AI (Claude Compatible)", created_at = "2024-10-22T00:00:00Z" },
+                new
+                {
+                    id = modelId,
+                    type = "model",
+                    display_name = "CDUT AI",
+                    created_at = "2025-01-01T00:00:00Z"
+                }
             },
             has_more = false,
-            first_id = aiServerConfig.ModelName,
-            last_id = "claude-3-5-sonnet-20241022",
+            first_id = modelId,
+            last_id = modelId,
         }, UnifiedHandler.JsonOptions);
     }
 
-    // 默认返回 OpenAI 格式
     return Results.Json(new
     {
         @object = "list",
         data = new[]
         {
-            new { id = aiServerConfig.ModelName, @object = "model", owned_by = "cdut" },
-            // 客户端靠模型 ID 判断能力（gpt-4o = 支持图片）
-            new { id = "gpt-4o", @object = "model", owned_by = "cdut" },
+            new
+            {
+                id = modelId, 
+                @object = "model",
+                owned_by = "cdut"
+            }
         }
     });
 });
+
+
+
+
 
 // ========================================
 // 首页 + 健康检查
@@ -117,16 +132,11 @@ app.MapGet("/", () => Results.Json(new
             {
                 value = aiServerConfig.ProjectId,
                 description = "项目 ID，对应 /ai/search/newSession 请求体中的 projectId 字段",
-            },
-            ModelName = new
-            {
-                value = aiServerConfig.ModelName,
-                description = "暴露给客户端的模型名称，可通过 /v1/models 查看",
-            },
+            }
         },
     },
 }, UnifiedHandler.JsonOptions));
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
-app.Run();
+await app.RunAsync();

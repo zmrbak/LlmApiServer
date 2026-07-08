@@ -18,7 +18,4 @@ public class AiServerOptions
 
     /// <summary>项目 ID</summary>
     public string ProjectId { get; set; } = "136000716";
-
-    /// <summary>暴露给客户端的模型名称</summary>
-    public string ModelName { get; set; } = "cdut-ai";
 }

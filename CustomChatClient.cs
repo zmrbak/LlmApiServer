@@ -11,6 +11,7 @@ namespace LlmApiServer;
 public class CustomChatClient : IChatClient
 {
     private readonly ICustomReplyGenerator _generator;
+    private bool _disposed;
 
     public CustomChatClient(ICustomReplyGenerator generator)
     {
@@ -82,7 +83,24 @@ public class CustomChatClient : IChatClient
         return Math.Max(1, (int)(text.Length * 0.75));
     }
 
-    public void Dispose() { }
+    protected virtual void Dispose(bool disposing)
+    {
+        if (_disposed) return;
 
-    public object? GetService(Type serviceType, object? key = null) => null;
+        // 仅在正在释放且 _generator 实现 IDisposable 时调用 Dispose
+        if (disposing && _generator is IDisposable disposableGenerator)
+        {
+            disposableGenerator.Dispose();
+        }
+
+        _disposed = true;
+    }
+
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
 }

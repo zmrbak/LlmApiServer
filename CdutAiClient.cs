@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LlmApiServer;
 
@@ -153,13 +155,13 @@ public class CdutAiClient
 
         string? currentEvent = null;
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
 
             var line = await reader.ReadLineAsync(ct);
-
             if (line == null) break;
+
             if (line.StartsWith("event: "))
             {
                 currentEvent = line[7..];
@@ -186,7 +188,18 @@ public class CdutAiClient
             if (evt?.Type == "agent_stream" && !string.IsNullOrEmpty(evt.Content))
                 return evt.Content;
         }
-        catch { /* 忽略解析失败的行 */ }
+        catch (JsonException ex)
+        {
+            // 忽略单条事件的 JSON 解析错误：流式 SSE 可能包含非完整或非 JSON 的片段，
+            // 不应因为单条解析失败而终止整个流；记录以便排查。
+            Console.WriteLine($"TryParseAgentStreamContent JSON parse failed: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            // 捕获并记录其它异常，避免影响流式产出。
+            Console.WriteLine($"TryParseAgentStreamContent unexpected error: {ex}");
+        }
+
         return null;
     }
 
@@ -231,9 +244,10 @@ public class CdutAiClient
 
             response.EnsureSuccessStatusCode();
         }
-        catch
+        catch (Exception ex)
         {
-            // 删除失败不影响主流程，静默忽略
+            // 删除失败不影响主流程，记录原因后静默忽略（fire-and-forget）。
+            Debug.WriteLine($"DeleteSessionAsync ignored error for session {sessionId}: {ex}");
         }
     }
 
@@ -246,31 +260,17 @@ public class CdutAiClient
         PropertyNameCaseInsensitive = true,
     };
 
-    private record CdutUploadResponse
-    {
-        public int Status { get; set; }
-        public string Msg { get; set; } = "";
-        public CdutUploadResult? Result { get; set; }
-    }
+    private sealed record CdutUploadResponse(int Status, string Msg = "", CdutUploadResult? Result = null);
 
-    private record CdutSessionResponse
-    {
-        public int Status { get; set; }
-        public string Msg { get; set; } = "";
-        public CdutSessionResult? Result { get; set; }
-    }
 
-    private record CdutSessionResult
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("sessionid")]
-        public string? SessionId { get; set; }
-    }
+    private sealed record CdutSessionResponse(int Status, string Msg = "", CdutSessionResult? Result = null);
+  
 
-    private record CdutStreamEvent
-    {
-        public string? Type { get; set; }
-        public string? Content { get; set; }
-    }
+    private sealed record CdutSessionResult([property: JsonPropertyName("sessionid")] string? SessionId);
+
+
+    private sealed record CdutStreamEvent(string? Type, string? Content);
+
 }
 
 /// <summary>

@@ -1,9 +1,9 @@
+using LlmApiServer.Models;
+using Microsoft.Extensions.AI;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using LlmApiServer.Models;
-using Microsoft.Extensions.AI;
 
 namespace LlmApiServer;
 
@@ -14,6 +14,9 @@ namespace LlmApiServer;
 public sealed class UnifiedHandler
 {
     private readonly ICustomReplyGenerator _generator;
+    private readonly ILogger<UnifiedHandler> logger;
+
+    private const string AssistantRole = "assistant";
 
     // ============================================================
     // 共享的 JSON 序列化选项
@@ -26,9 +29,10 @@ public sealed class UnifiedHandler
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public UnifiedHandler(ICustomReplyGenerator generator)
+    public UnifiedHandler(ICustomReplyGenerator generator, ILogger<UnifiedHandler> logger)
     {
         _generator = generator;
+        this.logger = logger;
     }
 
     // ════════════════════════════════════════════════════════════
@@ -50,8 +54,14 @@ public sealed class UnifiedHandler
             else
                 await WriteOpenAiResponseAsync(context, chunks, model, ct);
         }
-        catch (OperationCanceledException) { }
-        catch (IOException) when (ct.IsCancellationRequested) { }
+        catch (OperationCanceledException ex)
+        {
+            logger.LogInformation(ex, "Operation was cancelled.");
+        }
+        catch (IOException ex) when (ct.IsCancellationRequested)
+        {
+            logger.LogInformation(ex, "IO operation was cancelled due to request cancellation.");
+        }
         catch (Exception ex)
         {
             if (!context.Response.HasStarted)
@@ -74,7 +84,7 @@ public sealed class UnifiedHandler
                 m.Role switch
                 {
                     "system" => ChatRole.System,
-                    "assistant" => ChatRole.Assistant,
+                    AssistantRole => ChatRole.Assistant,
                     _ => ChatRole.User,
                 },
                 BuildContentsFromObject(m.Content)))
@@ -104,7 +114,7 @@ public sealed class UnifiedHandler
                 {
                     index = 0,
                     finish_reason = "stop",
-                    message = new { role = "assistant", content = reply }
+                    message = new { role = AssistantRole, content = reply }
                 }
             },
             usage = BuildOpenAiUsage(reply),
@@ -144,7 +154,7 @@ public sealed class UnifiedHandler
                     new
                     {
                         index = 0,
-                        delta = new { role = "assistant", content = textChunk },
+                        delta = new { role = AssistantRole, content = textChunk },
                         finish_reason = (string?)null,
                     }
                 }
@@ -181,7 +191,11 @@ public sealed class UnifiedHandler
                 Encoding.UTF8);
             await context.Response.Body.FlushAsync();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // 最终 flush 失败通常是因为客户端断开连接，记录以便排查但不抛出
+            Console.WriteLine($"[{id}] Failed to finalize SSE response: {ex}");
+        }
     }
 
     // ════════════════════════════════════════════════════════════
@@ -203,8 +217,16 @@ public sealed class UnifiedHandler
             else
                 await WriteAnthropicResponseAsync(context, chunks, model, ct);
         }
-        catch (OperationCanceledException) { }
-        catch (IOException) when (ct.IsCancellationRequested) { }
+        catch (OperationCanceledException ex)
+        {
+            // 记录取消信息，避免吞掉异常
+            logger.LogInformation(ex, "Operation was cancelled.");
+        }
+        catch (IOException ex) when (ct.IsCancellationRequested)
+        {
+            // IO 因取消导致的异常，记录以便排查
+            logger.LogInformation(ex, "IO operation was cancelled due to request cancellation.");
+        }
         catch (Exception ex)
         {
             if (!context.Response.HasStarted)
@@ -234,7 +256,7 @@ public sealed class UnifiedHandler
 
         // 构建 ChatMessage 历史
         var history = new List<ChatMessage>();
-        
+
         // system 字段：兼容字符串和 [{type:"text", text:"..."}] 两种格式
         var systemText = ExtractSystemText(request.SystemPrompt);
         if (!string.IsNullOrEmpty(systemText))
@@ -245,7 +267,7 @@ public sealed class UnifiedHandler
             history.Add(new ChatMessage(
                 msg.Role switch
                 {
-                    "assistant" => ChatRole.Assistant,
+                    AssistantRole => ChatRole.Assistant,
                     _ => ChatRole.User,
                 },
                 BuildContentsFromJsonElement(msg.Content)));
@@ -299,7 +321,7 @@ public sealed class UnifiedHandler
             {
                 Id = responseId,
                 Model = model,
-                Role = "assistant",
+                Role = AssistantRole,
                 Content = new List<object>(),
                 Usage = new AnthropicStreamUsage { InputTokens = 0, OutputTokens = outputTokens }
             }
@@ -344,7 +366,16 @@ public sealed class UnifiedHandler
             }
         }
 
-        try { await WriteAnthropicSse(stream, "content_block_stop", new AnthropicStreamEvent { Type = "content_block_stop", Index = 0 }); } catch { }
+        try
+        {
+            await WriteAnthropicSse(stream, "content_block_stop", new AnthropicStreamEvent { Type = "content_block_stop", Index = 0 });
+        }
+        catch (Exception ex)
+        {
+            // 忽略发送失败，但记录以便排查（通常是客户端断开）
+            Console.WriteLine($"[{responseId}] Failed to send content_block_stop: {ex}");
+        }
+
         try
         {
             await WriteAnthropicSse(stream, "message_delta", new AnthropicStreamEvent
@@ -354,9 +385,19 @@ public sealed class UnifiedHandler
                 Usage = new AnthropicStreamUsage { OutputTokens = EstimateTokens(totalText.ToString()) }
             });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[{responseId}] Failed to send message_delta: {ex}");
+        }
 
-        try { await WriteAnthropicSse(stream, "message_stop", new AnthropicStreamEvent { Type = "message_stop" }); } catch { }
+        try
+        {
+            await WriteAnthropicSse(stream, "message_stop", new AnthropicStreamEvent { Type = "message_stop" });
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[{responseId}] Failed to send message_stop: {ex}");
+        }
     }
 
     private static async Task WriteAnthropicSse(Stream stream, string eventType, AnthropicStreamEvent data)
@@ -475,41 +516,41 @@ public sealed class UnifiedHandler
         switch (type)
         {
             case "text":
-            {
-                var text = element.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                return new TextContent(text);
-            }
+                {
+                    var text = element.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                    return new TextContent(text);
+                }
 
             case "image":
-            {
-                // Anthropic: {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}
-                if (element.TryGetProperty("source", out var src))
                 {
-                    var mime = src.TryGetProperty("media_type", out var mt) ? mt.GetString() : null;
-                    var b64 = src.TryGetProperty("data", out var d) ? d.GetString() : null;
-                    if (!string.IsNullOrEmpty(b64))
-                        return new DataContent(
-                            new ReadOnlyMemory<byte>(Convert.FromBase64String(b64)), mime ?? "application/octet-stream");
+                    // Anthropic: {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}
+                    if (element.TryGetProperty("source", out var src))
+                    {
+                        var mime = src.TryGetProperty("media_type", out var mt) ? mt.GetString() : null;
+                        var b64 = src.TryGetProperty("data", out var d) ? d.GetString() : null;
+                        if (!string.IsNullOrEmpty(b64))
+                            return new DataContent(
+                                new ReadOnlyMemory<byte>(Convert.FromBase64String(b64)), mime ?? "application/octet-stream");
+                    }
+                    return null;
                 }
-                return null;
-            }
 
             case "image_url":
-            {
-                // OpenAI:  {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}
-                if (element.TryGetProperty("image_url", out var iu) &&
-                    iu.TryGetProperty("url", out var urlProp))
                 {
-                    var url = urlProp.GetString() ?? "";
-                    var (mime, bytes) = ParseDataUri(url);
-                    var mediaType = mime ?? "application/octet-stream";
-                    if (bytes != null)
-                        return new DataContent(new ReadOnlyMemory<byte>(bytes), mediaType);
-                    if (!string.IsNullOrEmpty(url))
-                        return new UriContent(url, mediaType);
+                    // OpenAI:  {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}
+                    if (element.TryGetProperty("image_url", out var iu) &&
+                        iu.TryGetProperty("url", out var urlProp))
+                    {
+                        var url = urlProp.GetString() ?? "";
+                        var (mime, bytes) = ParseDataUri(url);
+                        var mediaType = mime ?? "application/octet-stream";
+                        if (bytes != null)
+                            return new DataContent(new ReadOnlyMemory<byte>(bytes), mediaType);
+                        if (!string.IsNullOrEmpty(url))
+                            return new UriContent(url, mediaType);
+                    }
+                    return null;
                 }
-                return null;
-            }
 
             case "tool_use":
             case "tool_calls":

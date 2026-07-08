@@ -159,7 +159,7 @@ public class DefaultReplyGenerator : ICustomReplyGenerator
                 uploadedFiles.Add(new CdutFileRef
                 {
                     Url = result.Url,
-                    MimeType = result.FileType == "image" ? mimeType : mimeType,
+                    MimeType = mimeType,
                 });
             }
 
@@ -185,7 +185,7 @@ public class DefaultReplyGenerator : ICustomReplyGenerator
         }
     }
 
-    private class SessionSetupResult
+    private sealed class SessionSetupResult
     {
         public string? SessionId { get; set; }
         public string? Error { get; set; }

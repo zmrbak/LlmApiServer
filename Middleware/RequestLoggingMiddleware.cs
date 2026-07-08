@@ -173,9 +173,7 @@ public class RequestLoggingMiddleware
 
         public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            // 先写捕获缓冲区（同步即可，只写内存）
-            _capture.Write(buffer, offset, count);
-
+            await _capture.WriteAsync(buffer, offset, count, cancellationToken);
             // 再写原始流并立即刷新 —— 这是流式生效的关键
             await _original.WriteAsync(buffer, offset, count, cancellationToken);
             await _original.FlushAsync(cancellationToken);
