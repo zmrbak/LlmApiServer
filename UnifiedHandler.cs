@@ -357,13 +357,13 @@ public sealed class UnifiedHandler
         catch { }
 
         try { await WriteAnthropicSse(stream, "message_stop", new AnthropicStreamEvent { Type = "message_stop" }); } catch { }
-        try { await stream.FlushAsync(); } catch { }
     }
 
     private static async Task WriteAnthropicSse(Stream stream, string eventType, AnthropicStreamEvent data)
     {
         var json = JsonSerializer.Serialize(data, JsonOptions);
         await stream.WriteAsync(Encoding.UTF8.GetBytes($"event: {eventType}\ndata: {json}\n\n"));
+        await stream.FlushAsync();
     }
 
     // ════════════════════════════════════════════════════════════
